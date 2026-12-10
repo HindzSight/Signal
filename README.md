@@ -34,7 +34,7 @@ Recipients can also select multiple files (or a whole folder) and download them 
 - The **dashboard UI** (`frontend/`) is a Vite + React + TypeScript app built on
   [shadcn/ui](https://ui.shadcn.com) (new-york style) with a custom "SIGNAL"
   theme. The Node server serves the built app to you locally; your recipients
-  only ever see the server-rendered `/s/<id>` share pages through the tunnel.
+  only ever see the `/s/<id>` recipient page (`frontend/src/recipient/`) through the tunnel.
 
 ## Android app
 

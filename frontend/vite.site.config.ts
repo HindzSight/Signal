@@ -11,7 +11,8 @@ import path from 'node:path';
 // Two extra pages are embedded in it as live demos:
 // - demo.html: the real dashboard (src/App.tsx), with the server API and its
 //   live update stream swapped for an in-browser fake (site/demo/).
-// - recipient-demo.html: the real recipient page (src/ui.js) over a made-up folder.
+// - recipient-demo.html: the real recipient page (src/recipient/), with its
+//   network module swapped for a made-up folder (site/demo/recipient-net.ts).
 const site = (p: string) => path.resolve(__dirname, 'site', p);
 
 export default defineConfig({
@@ -23,11 +24,10 @@ export default defineConfig({
     alias: [
       { find: /^@\/lib\/api$/, replacement: site('demo/api.ts') },
       { find: /^@\/hooks\/useShares$/, replacement: site('demo/useShares.ts') },
+      { find: /^@\/recipient\/net$/, replacement: site('demo/recipient-net.ts') },
       { find: '@', replacement: path.resolve(__dirname, './src') },
     ],
   },
-  // The recipient demo imports the server's src/ui.js from the repo root.
-  server: { fs: { allow: [path.resolve(__dirname, '..')] } },
   build: {
     outDir: path.resolve(__dirname, 'dist-site'),
     emptyOutDir: true,

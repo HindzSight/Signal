@@ -7,7 +7,6 @@ import path from 'node:path';
 import { URL, fileURLToPath } from 'node:url';
 import { ZipFile } from 'yazl';
 import { pickDirectory } from './folder-picker.js';
-import { MODERN_STYLE, PUBLIC_RECIPIENT_JS, RECIPIENT_UI_STYLE, SHADCN_THEME_STYLE, UI_OVERRIDES } from './ui.js';
 
 const HOURS = 60 * 60 * 1000;
 const LOCAL_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]']);
@@ -32,7 +31,6 @@ const MIME = { '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png',
 function json(res, status, value) { res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }); res.end(JSON.stringify(value)); }
 function html(res, status, value) { res.writeHead(status, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' }); res.end(value); }
 function text(res, status, value) { res.writeHead(status, { 'content-type': 'text/plain; charset=utf-8' }); res.end(value); }
-function css(res, value) { res.writeHead(200, { 'content-type': 'text/css; charset=utf-8', 'cache-control': 'no-store' }); res.end(value); }
 function body(req) { return new Promise((resolve, reject) => { let data = ''; req.on('data', c => { data += c; if (data.length > 100_000) req.destroy(); }); req.on('end', () => { try { resolve(data ? JSON.parse(data) : {}); } catch { reject(new Error('Invalid JSON')); } }); req.on('error', reject); }); }
 function cookie(req, name) { const found = (req.headers.cookie || '').split(';').map(v => v.trim()).find(v => v.startsWith(`${name}=`)); return found?.slice(name.length + 1); }
 function localRequest(req) { const host = (req.headers.host || '').replace(/:\d+$/, '').toLowerCase(); return LOCAL_HOSTS.has(host); }
@@ -40,7 +38,6 @@ function localRequest(req) { const host = (req.headers.host || '').replace(/:\d+
 // can't fake the Origin header, so anything not from a local page is refused.
 function localOrigin(req) { const origin = req.headers.origin; if (!origin) return true; try { return LOCAL_HOSTS.has(new URL(origin).hostname.toLowerCase()); } catch { return false; } }
 function safeEqual(a, b) { const x = Buffer.from(String(a ?? '')); const y = Buffer.from(String(b ?? '')); return x.length === y.length && timingSafeEqual(x, y); }
-function escapeHtml(s) { return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]); }
 
 export function hashPasscode(passcode, salt = randomBytes(16).toString('base64url')) { return `${salt}:${scryptSync(passcode, salt, 32).toString('base64url')}`; }
 export function verifyPasscode(passcode, stored) { const [salt, hash] = stored.split(':'); const actual = scryptSync(passcode, salt, 32).toString('base64url'); return safeEqual(actual, hash); }
@@ -160,27 +157,27 @@ async function collectInto(directory, prefix, out) {
   }
 }
 
+// The recipient page is a page of the built frontend (frontend/recipient.html);
+// the share's state goes in where the <!--signal:share--> marker is. "<" is
+// escaped so a folder name can't close the script tag.
+const RECIPIENT_HTML = hasBuiltFrontend ? fs.readFileSync(path.join(DIST_DIR, 'recipient.html'), 'utf8') : null;
 function recipientPage(share, authenticated, error = '') {
-  const data = authenticated
-    ? `<script>window.SHARE=${JSON.stringify({ id: share.id, name: share.name })}</script><script type="module" src="/public-recipient.js"></script>`
-    : `<section class="recipient-card"><div class="recipient-icon">FS</div><p class="eyebrow">SIGNAL &middot; SECURE TRANSFER</p><h1>${escapeHtml(share.name)}</h1><p class="recipient-copy">This folder is protected. Enter the passcode the sender shared with you to view and download files.</p><form method="post" action="/s/${share.id}/auth"><label class="field"><span>Passcode</span><input name="passcode" type="password" autocomplete="current-password" placeholder="XXXX-XXXX-XXXX" required autofocus></label>${error ? `<p class="recipient-error">${escapeHtml(error)}</p>` : ''}<button class="button primary recipient-submit">Open secure folder</button></form><p class="recipient-note">The sender can stop this share at any time.</p></section>`;
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>${escapeHtml(share.name)}</title><link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400..800&family=Hanken+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet"><link rel="stylesheet" href="/style.css"></head><body class="recipient-body"><main class="recipient">${data}</main></body></html>`;
+  if (!RECIPIENT_HTML) return 'Recipient page not built yet. Run "npm run build", then restart.';
+  const state = JSON.stringify({ id: share.id, name: share.name, authenticated, error: error || undefined }).replace(/</g, '\\u003c');
+  return RECIPIENT_HTML.replace('<!--signal:share-->', `<script>window.SHARE=${state}</script>`);
 }
 
-// Serves the sender dashboard's own assets: the built React app when present,
-// Not gated by isLocal for style.css and public-recipient.js - the recipient
-// page needs those too. Returns true once it has written a response, so the
-// caller knows not to try further routes.
+// Serves the built frontend. /assets/ is public: the recipient page loads its
+// scripts and styles from there too (they hold no secrets; the API needs the
+// local token). The dashboard page itself is local-only. Returns true once it
+// has written a response, so the caller knows not to try further routes.
 function handleStaticAssets(res, url, isLocal) {
-  if (url.pathname === '/style.css') { css(res, MODERN_STYLE + UI_OVERRIDES + SHADCN_THEME_STYLE + RECIPIENT_UI_STYLE); return true; }
-  if (url.pathname === '/public-recipient.js') { javascript(res, PUBLIC_RECIPIENT_JS); return true; }
-  if (!isLocal) return false;
-  if (url.pathname === '/') {
+  if (isLocal && url.pathname === '/') {
     if (hasBuiltFrontend) serveStatic(res, path.join(DIST_DIR, 'index.html'));
     else text(res, 200, 'Dashboard not built yet. Run "npm run build", then restart.');
     return true;
   }
-  if (url.pathname.startsWith('/assets/')) {
+  if (url.pathname.startsWith('/assets/') && hasBuiltFrontend) {
     const filePath = path.join(DIST_DIR, decodeURIComponent(url.pathname.slice(1)));
     if (containedPath(DIST_DIR, filePath) && fs.existsSync(filePath) && fs.statSync(filePath).isFile()) serveStatic(res, filePath);
     else text(res, 404, 'Not found');
@@ -312,7 +309,6 @@ export function createServer(options = {}) {
   return { manager, server, listen, localToken, dashboardUrl, close: async () => { manager.stopAll(); const closed = new Promise(resolve => server.close(resolve)); server.closeAllConnections(); await closed; } };
 }
 
-function javascript(res, source) { res.writeHead(200, { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-store' }); res.end(source); }
 // Parses a "Range: bytes=..." header against a known file size. Returns
 // {start, end, status} - status 200 for the whole file (no header sent), 206
 // for a satisfiable partial range - or null if the header is malformed or the

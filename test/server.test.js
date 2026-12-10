@@ -203,3 +203,21 @@ test('an unreadable file aborts the zip download without crashing the server', a
   await fs.chmod(path.join(folder, 'b.txt'), 0o644);
   await fs.rm(folder, { recursive: true, force: true });
 });
+
+test('the recipient page carries the share state, with the folder name escaped', async t => {
+  if (!(await fs.access(new URL('../frontend/dist/recipient.html', import.meta.url)).then(() => true, () => false))) { t.skip('frontend not built'); return; }
+  const parent = await fs.mkdtemp(path.join(os.tmpdir(), 'folder-share-'));
+  const folder = path.join(parent, '<script>x');
+  await fs.mkdir(folder);
+  const { app, share, port, cookie } = await startTestShare(folder);
+  const gate = await (await fetch(`http://127.0.0.1:${port}/s/${share.id}`)).text();
+  assert.match(gate, /window\.SHARE=\{"id":"[^"]+","name":"\\u003cscript>x","authenticated":false\}/);
+  assert.equal(gate.includes('<script>x'), false);
+  const unlocked = await (await fetch(`http://127.0.0.1:${port}/s/${share.id}`, { headers: { cookie } })).text();
+  assert.match(unlocked, /"authenticated":true/);
+  // Its scripts come from /assets/, which recipients must be able to load.
+  const asset = unlocked.match(/src="(\/assets\/[^"]+\.js)"/)[1];
+  assert.equal((await fetch(`http://127.0.0.1:${port}${asset}`)).status, 200);
+  await app.close();
+  await fs.rm(parent, { recursive: true, force: true });
+});

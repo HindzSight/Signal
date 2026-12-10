@@ -38,13 +38,12 @@ private fun json(status: Status, value: Any) = NanoHTTPD.newFixedLengthResponse(
 private fun html(status: Status, value: String) = NanoHTTPD.newFixedLengthResponse(status, "text/html; charset=utf-8", value).noStore()
 private fun text(status: Status, value: String) = NanoHTTPD.newFixedLengthResponse(status, "text/plain; charset=utf-8", value)
 private fun NanoHTTPD.Response.noStore() = apply { addHeader("Cache-Control", "no-store") }
-private fun escapeHtml(s: String) = s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;").replace("'", "&#39;")
 private fun encodeComponent(s: String) = URLEncoder.encode(s, "UTF-8").replace("+", "%20")
 private fun attachment(name: String) = "attachment; filename*=UTF-8''${encodeComponent(name)}"
 private fun extension(name: String) = name.substringAfterLast('.', "").lowercase()
 
 /**
- * @param assets opens a dashboard/recipient asset by relative path ("index.html", "assets/x.js", "style.css"), or null.
+ * @param assets opens a dashboard/recipient asset by relative path ("index.html", "recipient.html", "assets/x.js"), or null.
  * @param localToken when set, the local dashboard and /api need cookie `signal_local=<token>`. Other apps on the
  *   phone can reach 127.0.0.1 too, and this server can read all of storage, so they must not drive it.
  * @param pickDirectory blocks while the user picks a folder; returns its path or null.
@@ -99,11 +98,11 @@ class ShareServer(
     private fun route(session: IHTTPSession, body: ByteArray, isLocal: Boolean): Response {
         val uri = session.uri
 
-        if (uri == "/style.css") return asset("style.css")
-        if (uri == "/public-recipient.js") return asset("public-recipient.js")
+        // /assets/ is public: the recipient page loads its scripts and styles from
+        // there too (they hold no secrets; the API needs the local token).
+        if (uri.startsWith("/assets/")) return asset(uri.removePrefix("/"))
         if (isLocal) {
             if (uri == "/") return asset("index.html")
-            if (uri.startsWith("/assets/")) return asset(uri.removePrefix("/"))
             api(session, uri, body)?.let { return it }
         }
         val match = SHARE_ROUTE.find(uri) ?: return text(Status.NOT_FOUND, "Not found")
@@ -178,12 +177,17 @@ class ShareServer(
         return text(Status.NOT_FOUND, "Not found")
     }
 
+    // The recipient page is a page of the built frontend (recipient.html); the
+    // share's state goes in where the <!--signal:share--> marker is. "<" is
+    // escaped so a folder name can't close the script tag.
+    private val recipientHtml: String? by lazy { assets("recipient.html")?.use { String(it.readBytes(), Charsets.UTF_8) } }
+
     private fun recipientPage(share: Share, authenticated: Boolean, error: String = ""): String {
-        val name = escapeHtml(share.name)
-        val data = if (authenticated)
-            "<script>window.SHARE=${JSONObject().put("id", share.id).put("name", share.name).toString().replace("<", "\\u003c")}</script><script type=\"module\" src=\"/public-recipient.js\"></script>"
-        else "<section class=\"recipient-card\"><div class=\"recipient-icon\">FS</div><p class=\"eyebrow\">SIGNAL &middot; SECURE TRANSFER</p><h1>$name</h1><p class=\"recipient-copy\">This folder is protected. Enter the passcode the sender shared with you to view and download files.</p><form method=\"post\" action=\"/s/${share.id}/auth\"><label class=\"field\"><span>Passcode</span><input name=\"passcode\" type=\"password\" autocomplete=\"current-password\" placeholder=\"XXXX-XXXX-XXXX\" required autofocus></label>${if (error.isNotEmpty()) "<p class=\"recipient-error\">${escapeHtml(error)}</p>" else ""}<button class=\"button primary recipient-submit\">Open secure folder</button></form><p class=\"recipient-note\">The sender can stop this share at any time.</p></section>"
-        return "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width\"><title>$name</title><link rel=\"preconnect\" href=\"https://fonts.googleapis.com\"><link rel=\"preconnect\" href=\"https://fonts.gstatic.com\" crossorigin><link href=\"https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400..800&family=Hanken+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap\" rel=\"stylesheet\"><link rel=\"stylesheet\" href=\"/style.css\"></head><body class=\"recipient-body\"><main class=\"recipient\">$data</main></body></html>"
+        val html = recipientHtml ?: return "Recipient page not built yet."
+        val state = JSONObject().put("id", share.id).put("name", share.name).put("authenticated", authenticated)
+            .apply { if (error.isNotEmpty()) put("error", error) }
+            .toString().replace("<", "\\u003c")
+        return html.replace("<!--signal:share-->", "<script>window.SHARE=$state</script>")
     }
 
     // A folder Android won't let us read (e.g. Android/data) is left out rather

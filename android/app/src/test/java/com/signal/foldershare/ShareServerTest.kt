@@ -278,6 +278,20 @@ class ShareServerTest {
         assertFalse(zip.body.contains(".."))
     }
 
+    @Test fun `the recipient page carries the share state with the name escaped, and its assets are public`() {
+        val folder = Files.createDirectory(tempDir().resolve("<script>x"))
+        val manager = fakeTunnel()
+        val pages = mapOf("recipient.html" to "<head><!--signal:share--></head>", "assets/app.js" to "console.log(1)")
+        val port = ShareServer(manager, { p -> pages[p]?.byteInputStream() }, "t") { null }.also { server = it }.begin()
+        val id = manager.create(folder.toString(), 1.0).getJSONObject("share").getString("id")
+        val page = String(get(port, "/s/$id").body)
+        assertTrue(page.contains("\"name\":\"\\u003cscript>x\""))
+        assertTrue(page.contains("\"authenticated\":false"))
+        assertFalse(page.contains("<script>x"))
+        // No local token cookie: the recipient's browser must still get the page's scripts.
+        assertEquals(200, get(port, "/assets/app.js").status)
+    }
+
     // Files.writeString isn't in android.jar, which these tests compile against.
     private fun write(path: Path, text: String) { Files.write(path, text.toByteArray()) }
 
