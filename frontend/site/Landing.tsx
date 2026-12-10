@@ -177,10 +177,12 @@ export function Landing() {
               or run it from source
             </a>
           </p>
-          <img
-            src={`${import.meta.env.BASE_URL}screenshots/homepage.png`}
-            alt="The Signal dashboard showing an active share with a live link and real-time download progress."
-            className="mt-14 w-full max-w-4xl rounded-2xl border border-border shadow-[0_40px_120px_-40px_#000]"
+          <DemoWindow
+            src="demo.html"
+            label="Signal · dashboard"
+            title="Live demo of the Signal dashboard"
+            className="mt-14 max-w-4xl"
+            frameClassName="h-[640px] sm:h-[760px]"
           />
         </header>
 
@@ -188,14 +190,17 @@ export function Landing() {
           <SectionHead eyebrow="How it works" title="Four steps. Nothing to install for them.">
             Your recipient just clicks a link. Signal is the only thing that runs on your side.
           </SectionHead>
-          <div className="relative isolate mt-10 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            <Glow className={`left-0 top-1/2 h-[150%] w-full -translate-y-1/2 ${AMBER}`} />
+          <div className="mt-10 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
             {STEPS.map(([title, body], i) => (
-              <GlassCard key={title} tint={CARD_TINT} className="p-6">
-                <p className="font-mono text-xs font-semibold tracking-[0.2em] text-primary">0{i + 1}</p>
-                <h3 className="mt-3 text-lg font-semibold">{title}</h3>
-                <p className="mt-2 text-sm opacity-75">{body}</p>
-              </GlassCard>
+              // Each card gets the same glow behind it, so all four read as the same glass.
+              <div key={title} className="relative isolate">
+                <Glow className={`left-1/2 top-1/2 h-[125%] w-[115%] -translate-x-1/2 -translate-y-1/2 ${AMBER}`} />
+                <GlassCard tint={CARD_TINT} className="h-full p-6">
+                  <p className="font-mono text-xs font-semibold tracking-[0.2em] text-primary">0{i + 1}</p>
+                  <h3 className="mt-3 text-lg font-semibold">{title}</h3>
+                  <p className="mt-2 text-sm opacity-75">{body}</p>
+                </GlassCard>
+              </div>
             ))}
           </div>
         </section>
@@ -205,8 +210,12 @@ export function Landing() {
           <div className="mt-10 grid gap-px overflow-hidden rounded-2xl border border-border bg-border sm:grid-cols-2 lg:grid-cols-3">
             {FEATURES.map(({ Icon, title, body }) => (
               <div key={title} className="bg-card/85 p-7">
-                <div className="grid size-10 place-items-center rounded-xl border border-primary/25 bg-primary/10 text-primary">
-                  <Icon className="size-5" />
+                {/* A small glass chip over its own glow, so it has colour to bend. */}
+                <div className="relative isolate size-12">
+                  <Glow className={`-inset-4 ${AMBER}`} />
+                  <GlassCard tint={0.3} className="grid size-12 place-items-center rounded-2xl text-primary">
+                    <Icon className="size-5" />
+                  </GlassCard>
                 </div>
                 <h3 className="mt-4 font-semibold">{title}</h3>
                 <p className="mt-2 text-sm text-muted-foreground">{body}</p>
@@ -219,18 +228,25 @@ export function Landing() {
           <SectionHead eyebrow="The recipient side" title="No install, no account, just a link.">
             Your recipient opens the link, enters the passcode you sent separately, and browses.
           </SectionHead>
-          <div className="mt-10 grid gap-5 md:grid-cols-2">
-            {[
-              ["receiver.png", "The recipient's file browser showing a folder tree with files and a nested subfolder.", "Browse the folder.", "Files and subfolders, sizes included, right in the browser."],
-              ["receiver-select.png", "The recipient selecting several files and a folder to download at once.", "Grab everything at once.", "Select files or whole folders, and Signal bundles them into a single zip."],
-            ].map(([file, alt, lead, rest]) => (
-              <figure key={file} className="overflow-hidden rounded-2xl border border-border bg-card/85">
-                <img src={`${import.meta.env.BASE_URL}screenshots/${file}`} alt={alt} className="w-full" />
-                <figcaption className="p-5 text-sm text-muted-foreground">
-                  <b className="text-foreground">{lead}</b> {rest}
-                </figcaption>
-              </figure>
-            ))}
+          <div className="mt-10 grid items-center gap-8 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.5fr)]">
+            <ul className="flex flex-col gap-6 text-sm text-muted-foreground">
+              {[
+                ["Unlock with the passcode.", "The link alone shows nothing. Try the demo passcode under the form."],
+                ["Browse the folder.", "Files and subfolders, sizes included, right in the browser."],
+                ["Grab everything at once.", "Select files or whole folders, and Signal bundles them into a single zip."],
+              ].map(([lead, rest]) => (
+                <li key={lead}>
+                  <b className="block text-base text-foreground">{lead}</b>
+                  {rest}
+                </li>
+              ))}
+            </ul>
+            <DemoWindow
+              src="recipient-demo.html"
+              label="trycloudflare.com · recipient view"
+              title="Live demo of the page a recipient sees"
+              frameClassName="h-[600px]"
+            />
           </div>
         </section>
 
@@ -260,8 +276,9 @@ export function Landing() {
                       <GlassButton
                         key={label}
                         asChild
-                        material="tinted"
-                        className={recommended ? "bg-primary text-primary-foreground" : "bg-secondary text-secondary-foreground"}
+                        material={recommended ? "tinted" : "clear"}
+                        tint={recommended ? undefined : 0.18}
+                        className={recommended ? "bg-primary text-primary-foreground" : ""}
                         icon={<ArrowDown />}
                       >
                         <a href={asset?.browser_download_url ?? RELEASES}>
@@ -296,6 +313,36 @@ export function Landing() {
         </footer>
       </div>
     </div>
+  );
+}
+
+/**
+ * A live demo in a window frame. The page inside is a real Signal screen with
+ * the network faked in the browser (see vite.site.config.ts), so it can be
+ * clicked through without anything being shared.
+ */
+function DemoWindow({ src, label, title, className = "", frameClassName = "" }: { src: string; label: string; title: string; className?: string; frameClassName?: string }) {
+  return (
+    <figure className={`w-full overflow-hidden rounded-2xl border border-border bg-background shadow-[0_40px_120px_-40px_#000] ${className}`}>
+      <figcaption className="flex items-center gap-3 border-b border-border bg-card/90 px-4 py-2.5 text-left">
+        <span aria-hidden className="flex gap-1.5">
+          <i className="size-2.5 rounded-full bg-[#ff5f57]" />
+          <i className="size-2.5 rounded-full bg-[#febc2e]" />
+          <i className="size-2.5 rounded-full bg-[#28c840]" />
+        </span>
+        <span className="truncate font-mono text-xs text-muted-foreground">{label}</span>
+        <span className="ml-auto hidden shrink-0 rounded-full border border-primary/30 bg-primary/12 px-2.5 py-0.5 font-mono text-[11px] text-primary sm:inline">
+          Live demo · nothing leaves your browser
+        </span>
+      </figcaption>
+      <iframe
+        src={`${import.meta.env.BASE_URL}${src}`}
+        title={title}
+        loading="lazy"
+        allow="clipboard-write"
+        className={`block w-full ${frameClassName}`}
+      />
+    </figure>
   );
 }
 
