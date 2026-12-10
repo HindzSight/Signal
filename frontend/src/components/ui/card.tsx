@@ -6,7 +6,7 @@ function Card({ className, ...props }: React.ComponentProps<"div">) {
     <div
       data-slot="card"
       className={cn(
-        "relative rounded-xl border border-border bg-card text-card-foreground",
+        "relative rounded-2xl border border-border bg-card/80 text-card-foreground",
         "shadow-[0_1px_0_0_color-mix(in_oklab,#fff_4%,transparent)_inset,0_24px_60px_-40px_#000]",
         className
       )}

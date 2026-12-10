@@ -1,5 +1,9 @@
 @import "tailwindcss";
 @import "tw-animate-css";
+/* The landing page (site/) builds with its own Vite root, so Tailwind's
+   automatic scan wouldn't reach these components; list both trees. */
+@source ".";
+@source "../site";
 
 @custom-variant dark (&:is(.dark *));
 
@@ -155,24 +159,57 @@
   mask-image: radial-gradient(ellipse 80% 60% at 50% 0%, #000 20%, transparent 78%);
 }
 
-/* The beacon: a warm amber halo bleeding down from the top. */
-.beacon-glow {
-  position: fixed;
-  top: -340px;
+/*
+  The scene behind the glass (components/Backdrop.tsx). Liquid Glass samples
+  these layers to bend and frost them, and it can't see filters or masks, so
+  each is a plain radial gradient with soft stops in place of a blur.
+*/
+.backdrop-beacon,
+.backdrop-ember,
+.backdrop-tide {
+  position: absolute;
+  border-radius: 50%;
+}
+/* Warm amber halo bleeding down from the top. */
+.backdrop-beacon {
+  top: -380px;
   left: 50%;
   translate: -50% 0;
-  width: 900px;
-  height: 640px;
-  z-index: 0;
-  pointer-events: none;
+  width: 1100px;
+  height: 760px;
   background: radial-gradient(
-    circle at center,
-    color-mix(in oklab, var(--signal) 26%, transparent) 0%,
-    color-mix(in oklab, var(--signal) 9%, transparent) 34%,
-    transparent 66%
+    closest-side,
+    color-mix(in oklab, var(--signal) 34%, transparent) 0%,
+    color-mix(in oklab, var(--signal) 14%, transparent) 45%,
+    transparent 100%
   );
-  filter: blur(12px);
   animation: beacon-breathe 7s ease-in-out infinite;
+}
+/* Deep ember low on the left. */
+.backdrop-ember {
+  bottom: -260px;
+  left: -220px;
+  width: 760px;
+  height: 640px;
+  background: radial-gradient(
+    closest-side,
+    color-mix(in oklab, var(--destructive) 22%, transparent) 0%,
+    color-mix(in oklab, var(--signal) 8%, transparent) 55%,
+    transparent 100%
+  );
+}
+/* A cool counter-tone on the right, so clear glass has contrast to bend. */
+.backdrop-tide {
+  top: 30%;
+  right: -260px;
+  width: 700px;
+  height: 700px;
+  background: radial-gradient(
+    closest-side,
+    color-mix(in oklab, var(--online) 16%, transparent) 0%,
+    color-mix(in oklab, var(--online) 5%, transparent) 50%,
+    transparent 100%
+  );
 }
 
 @keyframes beacon-breathe {

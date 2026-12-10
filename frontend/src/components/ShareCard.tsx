@@ -1,12 +1,12 @@
 import { useState } from "react";
 import { motion, AnimatePresence } from "motion/react";
-import { toast } from "sonner";
+import { toast } from "@/components/liquid-glass/glass-toast";
 import { Copy, Check, Square, FolderOpen, Clock, Radio } from "lucide-react";
 import type { Share } from "@/lib/types";
 import { formatExpiry } from "@/lib/format";
 import { api } from "@/lib/api";
 import { Card } from "@/components/ui/card";
-import { Button } from "@/components/ui/button";
+import { GlassButton } from "@/components/liquid-glass";
 import { Badge } from "@/components/ui/badge";
 import { TransferMeter } from "./TransferMeter";
 
@@ -64,19 +64,19 @@ export function ShareCard({
               </div>
             </div>
           </div>
-          <Button
-            variant="destructive"
+          <GlassButton
             size="sm"
+            material="tinted"
             onClick={() => onRequestStop(share)}
-            className="shrink-0"
+            className="shrink-0 bg-secondary text-destructive"
+            icon={<Square className="fill-current" />}
           >
-            <Square className="size-3 fill-current" />
             Stop
-          </Button>
+          </GlassButton>
         </div>
 
         {/* Link readout */}
-        <div className="mt-4 flex items-center gap-2 rounded-lg border border-border bg-background/50 p-1.5 pl-3">
+        <div className="mt-4 flex items-center gap-2 rounded-full border border-border bg-background/50 p-1.5 pl-4">
           {pending ? (
             <span className="flex items-center gap-2 py-1.5 font-mono text-xs text-muted-foreground">
               <Radio className="size-3.5 animate-pulse text-primary" />
@@ -87,16 +87,16 @@ export function ShareCard({
               {share.url}
             </code>
           )}
-          <Button
-            variant={copied ? "default" : "signal"}
+          <GlassButton
             size="sm"
+            material="tinted"
             disabled={pending || copying}
             onClick={copyCredentials}
-            className="shrink-0"
+            className={copied ? "shrink-0 bg-online text-primary-foreground" : "shrink-0 bg-primary text-primary-foreground"}
+            icon={copied ? <Check /> : <Copy />}
           >
-            {copied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
             {copied ? "Copied" : "Copy link"}
-          </Button>
+          </GlassButton>
         </div>
 
         {/* Telemetry */}

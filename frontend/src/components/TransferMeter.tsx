@@ -32,7 +32,7 @@ export function TransferMeter({ transfer }: { transfer: Transfer }) {
         </div>
         <span
           className={cn(
-            "shrink-0 font-mono text-[10px] font-semibold tracking-[0.14em]",
+            "shrink-0 font-mono text-[11px] font-semibold tracking-[0.14em]",
             meta.tone
           )}
         >
@@ -69,7 +69,7 @@ export function TransferMeter({ transfer }: { transfer: Transfer }) {
       <div className="mt-2 flex items-center justify-between font-mono text-[11px] text-muted-foreground">
         <span className="tabular-nums">
           <AnimatedBytes value={transfer.bytesSent} format={formatBytes} />
-          <span className="opacity-50"> / {formatBytes(transfer.size)}</span>
+          <span> / {formatBytes(transfer.size)}</span>
         </span>
         <span className="tabular-nums">
           {active ? `${formatBytes(transfer.speed)}/s` : "-"}

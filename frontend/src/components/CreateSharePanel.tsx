@@ -1,33 +1,28 @@
 import { useState } from "react";
 import { motion } from "motion/react";
-import { toast } from "sonner";
-import { FolderSearch, Loader2, Send, ShieldCheck } from "lucide-react";
+import { FolderOpen, FolderSearch, Send, ShieldCheck } from "lucide-react";
 import { api } from "@/lib/api";
 import { Card } from "@/components/ui/card";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
+import { GlassActionButton, GlassButton, GlassTabs } from "@/components/liquid-glass";
+import { GlassInput } from "@/components/liquid-glass/glass-input";
+import { toast } from "@/components/liquid-glass/glass-toast";
 
 const EXPIRY_OPTIONS = [
-  { value: "24", label: "24 hours" },
-  { value: "1", label: "1 hour" },
-  { value: "6", label: "6 hours" },
-  { value: "72", label: "3 days" },
-  { value: "168", label: "7 days" },
-];
+  { value: "1", label: "1h", "aria-label": "1 hour" },
+  { value: "6", label: "6h", "aria-label": "6 hours" },
+  { value: "24", label: "1d", "aria-label": "1 day" },
+  { value: "72", label: "3d", "aria-label": "3 days" },
+  { value: "168", label: "7d", "aria-label": "7 days" },
+] as const;
+type Expiry = (typeof EXPIRY_OPTIONS)[number]["value"];
 
+// The panel is a plain surface, so its glass controls use tinted glass with
+// the theme's colours: clear glass over a flat panel has nothing to bend.
 export function CreateSharePanel() {
   const [folder, setFolder] = useState("");
-  const [hours, setHours] = useState("24");
+  const [hours, setHours] = useState<Expiry>("24");
   const [browsing, setBrowsing] = useState(false);
-  const [creating, setCreating] = useState(false);
 
   async function browse() {
     setBrowsing(true);
@@ -44,27 +39,14 @@ export function CreateSharePanel() {
     }
   }
 
-  async function create(event: React.FormEvent) {
-    event.preventDefault();
-    if (!folder.trim()) {
-      toast.error("Choose a folder to transmit first.");
-      return;
-    }
-    setCreating(true);
-    try {
-      const result = await api.createShare(folder.trim(), Number(hours));
-      await navigator.clipboard.writeText(
-        `${result.share.url}\nPasscode: ${result.passcode}`
-      );
-      toast.success("Secure channel open", {
-        description: "Link + passcode copied. Send the passcode separately.",
-      });
-      setFolder("");
-    } catch (error) {
-      toast.error((error as Error).message);
-    } finally {
-      setCreating(false);
-    }
+  async function create() {
+    if (!folder.trim()) throw new Error("Choose a folder to transmit first.");
+    const result = await api.createShare(folder.trim(), Number(hours));
+    await navigator.clipboard.writeText(`${result.share.url}\nPasscode: ${result.passcode}`);
+    toast.success("Secure channel open", {
+      description: "Link + passcode copied. Send the passcode separately.",
+    });
+    setFolder("");
   }
 
   return (
@@ -84,79 +66,76 @@ export function CreateSharePanel() {
           </div>
           <Badge variant="signal" className="hidden sm:flex">
             <ShieldCheck className="size-3" />
-            end-to-recipient
+            passcode-locked
           </Badge>
         </div>
 
-        <form onSubmit={create} className="mt-6 flex flex-col gap-5">
-          <div className="grid gap-5 sm:grid-cols-[1fr_190px]">
-            <label className="flex flex-col gap-2">
-              <span className="font-mono text-[11px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
-                Folder
-              </span>
-              <div className="flex gap-2">
-                <Input
-                  value={folder}
-                  onChange={(e) => setFolder(e.target.value)}
-                  placeholder="C:\Users\you\Photos"
-                  autoComplete="off"
-                  spellCheck={false}
-                  className="font-mono"
-                />
-                <Button
-                  type="button"
-                  variant="default"
-                  onClick={browse}
-                  disabled={browsing}
-                  className="shrink-0"
-                >
-                  {browsing ? (
-                    <Loader2 className="size-4 animate-spin" />
-                  ) : (
-                    <FolderSearch className="size-4" />
-                  )}
-                  Browse
-                </Button>
-              </div>
-            </label>
+        {/* Enter in the folder field submits the form, which presses the action button. */}
+        <form onSubmit={(e) => e.preventDefault()} className="mt-6 flex flex-col gap-5">
+          <div className="flex flex-col gap-2">
+            <span className="font-mono text-[11px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
+              Folder
+            </span>
+            <div className="flex flex-col gap-2 sm:flex-row">
+              <GlassInput
+                material="tinted"
+                className="w-full min-w-0 bg-background text-foreground sm:flex-1"
+                inputClassName="font-mono text-sm"
+                start={<FolderOpen className="size-4 opacity-60" />}
+                value={folder}
+                onValueChange={setFolder}
+                placeholder="Paste a folder path, or browse"
+                autoComplete="off"
+                spellCheck={false}
+                clearLabel="Clear folder"
+                aria-label="Folder to share"
+              />
+              <GlassButton
+                type="button"
+                material="tinted"
+                className="shrink-0 bg-secondary text-secondary-foreground"
+                icon={<FolderSearch />}
+                onClick={browse}
+                disabled={browsing}
+              >
+                {browsing ? "Opening…" : "Browse"}
+              </GlassButton>
+            </div>
+          </div>
 
-            <label className="flex flex-col gap-2">
-              <span className="font-mono text-[11px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
-                Auto-close
-              </span>
-              <Select value={hours} onValueChange={setHours}>
-                <SelectTrigger>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {EXPIRY_OPTIONS.map((option) => (
-                    <SelectItem key={option.value} value={option.value}>
-                      {option.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </label>
+          <div className="flex flex-col gap-2">
+            <span className="font-mono text-[11px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
+              Auto-close after
+            </span>
+            <GlassTabs
+              aria-label="Auto-close after"
+              options={EXPIRY_OPTIONS}
+              size="sm"
+              value={hours}
+              onValueChange={setHours}
+              className="w-fit max-w-full bg-secondary"
+              highlightClassName="bg-primary text-primary-foreground"
+            />
           </div>
 
           <div className="flex flex-col items-start justify-between gap-4 border-t border-border/70 pt-5 sm:flex-row sm:items-center">
             <p className="text-sm text-muted-foreground">
-              Files never leave this computer. Close the channel anytime.
+              Files never leave this device. Close the channel anytime.
             </p>
-            <Button
+            <GlassActionButton
               type="submit"
-              variant="signal"
               size="lg"
-              disabled={creating}
-              className="w-full sm:w-auto"
+              material="tinted"
+              className="w-full bg-primary text-primary-foreground sm:w-auto"
+              icon={<Send className="size-4" />}
+              onAction={create}
+              onActionError={(error) => toast.error((error as Error).message)}
+              pendingLabel="Opening channel…"
+              successLabel="Channel open"
+              resetAfter={1800}
             >
-              {creating ? (
-                <Loader2 className="size-4 animate-spin" />
-              ) : (
-                <Send className="size-4" />
-              )}
-              {creating ? "Opening channel…" : "Open secure channel"}
-            </Button>
+              Open secure channel
+            </GlassActionButton>
           </div>
         </form>
       </Card>

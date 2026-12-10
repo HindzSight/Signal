@@ -9,7 +9,8 @@ import { CreateSharePanel } from "@/components/CreateSharePanel";
 import { ShareCard } from "@/components/ShareCard";
 import { StopShareDialog } from "@/components/StopShareDialog";
 import { Badge } from "@/components/ui/badge";
-import { Toaster } from "@/components/ui/sonner";
+import { GlassToaster } from "@/components/liquid-glass/glass-toast";
+import { Backdrop } from "@/components/Backdrop";
 
 export default function App() {
   const { shares, connection } = useShares();
@@ -25,8 +26,7 @@ export default function App() {
 
   return (
     <div className="grain relative min-h-screen">
-      <div className="grid-field" />
-      <div className="beacon-glow" />
+      <Backdrop />
 
       <main className="relative z-[2] mx-auto flex max-w-4xl flex-col gap-8 px-5 py-14 sm:px-8 sm:py-20">
         <Header connection={connection} cloudflared={cloudflared} />
@@ -37,7 +37,7 @@ export default function App() {
               initial={{ opacity: 0, height: 0 }}
               animate={{ opacity: 1, height: "auto" }}
               exit={{ opacity: 0, height: 0 }}
-              className="flex items-start gap-3 rounded-lg border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive"
+              className="flex items-start gap-3 rounded-xl border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive"
             >
               <AlertTriangle className="mt-0.5 size-4 shrink-0" />
               <p>
@@ -88,7 +88,7 @@ export default function App() {
             <motion.div
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
-              className="grid place-items-center gap-3 rounded-xl border border-dashed border-border bg-card/40 px-6 py-16 text-center"
+              className="grid place-items-center gap-3 rounded-2xl border border-dashed border-border bg-card/40 px-6 py-16 text-center"
             >
               <div className="grid size-12 place-items-center rounded-full border border-border bg-background/60 text-muted-foreground">
                 <Radar className="size-5" />
@@ -103,13 +103,13 @@ export default function App() {
           )}
         </section>
 
-        <footer className="pt-2 text-center font-mono text-[11px] tracking-wide text-muted-foreground/70">
-          SIGNAL · files stream directly from this machine over Cloudflare Quick Tunnels
+        <footer className="pt-2 text-center font-mono text-[11px] tracking-wide text-muted-foreground">
+          SIGNAL · files stream directly from this device over Cloudflare Quick Tunnels
         </footer>
       </main>
 
       <StopShareDialog share={stopTarget} onOpenChange={(o) => !o && setStopTarget(null)} />
-      <Toaster />
+      <GlassToaster />
     </div>
   );
 }
