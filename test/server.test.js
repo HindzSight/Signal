@@ -136,3 +136,70 @@ test('a path-traversal attempt on /zip or /file is rejected without crashing the
   await app.close();
   await fs.rm(folder, { recursive: true, force: true });
 });
+
+test('an empty file downloads instead of crashing the server', async () => {
+  const folder = await fs.mkdtemp(path.join(os.tmpdir(), 'folder-share-'));
+  await fs.writeFile(path.join(folder, '.gitkeep'), '');
+  await fs.writeFile(path.join(folder, 'data.txt'), '0123456789');
+  const { app, share, port, cookie } = await startTestShare(folder);
+  const empty = await fetch(`http://127.0.0.1:${port}/s/${share.id}/file/.gitkeep`, { headers: { cookie } });
+  assert.equal(empty.status, 200);
+  assert.equal(await empty.text(), '');
+  // "bytes=-3" is the last three bytes.
+  const tail = await fetch(`http://127.0.0.1:${port}/s/${share.id}/file/data.txt`, { headers: { cookie, range: 'bytes=-3' } });
+  assert.equal(tail.status, 206);
+  assert.equal(await tail.text(), '789');
+  await app.close();
+  await fs.rm(folder, { recursive: true, force: true });
+});
+
+test('the local api needs the per-launch token cookie and a local origin', async () => {
+  const folder = await fs.mkdtemp(path.join(os.tmpdir(), 'folder-share-'));
+  const { app, port } = await startTestShare(folder);
+  assert.equal((await fetch(`http://127.0.0.1:${port}/api/shares`)).status, 404);
+  assert.equal((await fetch(`http://127.0.0.1:${port}/?token=wrong`)).status, 401);
+  const login = await fetch(app.dashboardUrl(), { redirect: 'manual' });
+  assert.equal(login.status, 302);
+  const local = login.headers.get('set-cookie').split(';')[0];
+  assert.equal((await fetch(`http://127.0.0.1:${port}/api/shares`, { headers: { cookie: local } })).status, 200);
+  const crossSite = await fetch(`http://127.0.0.1:${port}/api/shares`, { method: 'POST', headers: { cookie: local, origin: 'https://evil.example', 'content-type': 'text/plain' }, body: JSON.stringify({ folderPath: folder }) });
+  assert.equal(crossSite.status, 404);
+  await app.close();
+  await fs.rm(folder, { recursive: true, force: true });
+});
+
+test('cloudflared error lines naming api.trycloudflare.com are not taken as the tunnel url', async () => {
+  const folder = await fs.mkdtemp(path.join(os.tmpdir(), 'folder-share-'));
+  const { manager } = mockTunnelManager(['failed to request quick Tunnel: Post "https://api.trycloudflare.com/tunnel"', ' then https://real-one.trycloudflare.com']);
+  const { share } = await manager.create({ folderPath: folder, expiresInHours: 1 });
+  assert.equal(share.url, `https://real-one.trycloudflare.com/s/${share.id}`);
+  manager.stopAll();
+  await fs.rm(folder, { recursive: true, force: true });
+});
+
+test('close() returns even while the dashboard event stream is open', async () => {
+  const folder = await fs.mkdtemp(path.join(os.tmpdir(), 'folder-share-'));
+  const { app, port } = await startTestShare(folder);
+  const login = await fetch(app.dashboardUrl(), { redirect: 'manual' });
+  const events = await fetch(`http://127.0.0.1:${port}/api/events`, { headers: { cookie: login.headers.get('set-cookie').split(';')[0] } });
+  assert.equal(events.status, 200);
+  const closed = await Promise.race([app.close().then(() => true), new Promise(resolve => setTimeout(() => resolve(false), 2000))]);
+  assert.equal(closed, true);
+  await fs.rm(folder, { recursive: true, force: true });
+});
+
+test('an unreadable file aborts the zip download without crashing the server', async t => {
+  const folder = await fs.mkdtemp(path.join(os.tmpdir(), 'folder-share-'));
+  await fs.writeFile(path.join(folder, 'a.txt'), 'aaaa');
+  await fs.writeFile(path.join(folder, 'b.txt'), 'bbbb');
+  await fs.chmod(path.join(folder, 'b.txt'), 0o000); // stat works, open fails
+  if (process.getuid?.() === 0) { t.skip('root can read anything'); return; }
+  const { app, share, port, cookie } = await startTestShare(folder);
+  const zip = await fetch(`http://127.0.0.1:${port}/s/${share.id}/zip`, { headers: { cookie } });
+  await assert.rejects(zip.arrayBuffer()); // connection aborted, not a clean truncated zip
+  const alive = await fetch(`http://127.0.0.1:${port}/s/${share.id}/file/a.txt`, { headers: { cookie } });
+  assert.equal(alive.status, 200);
+  await app.close();
+  await fs.chmod(path.join(folder, 'b.txt'), 0o644);
+  await fs.rm(folder, { recursive: true, force: true });
+});

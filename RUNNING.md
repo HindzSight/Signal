@@ -62,10 +62,12 @@ npm start        # macOS / Linux
 You should see:
 
 ```
-Folder Share Dashboard listening at http://127.0.0.1:8787
+Signal dashboard: http://127.0.0.1:8787/?token=...
 ```
 
-Open **<http://127.0.0.1:8787>** in your browser.
+Open that link in your browser. The token is new each run and locks the
+dashboard to you; the plain `http://127.0.0.1:8787` address answers
+"Open the dashboard from the link Signal printed".
 
 ---
 
@@ -114,7 +116,8 @@ npm start
 npm run dev:ui
 ```
 
-Then open **<http://127.0.0.1:5173>** (the Vite dev server). It proxies `/api`,
+Open the backend's printed `?token=` link once (it sets the access cookie),
+then open **<http://127.0.0.1:5173>** (the Vite dev server). It proxies `/api`,
 `/s/`, and the recipient stylesheet to the backend on `:8787`, so it behaves
 exactly like production. Edits to `frontend/src` refresh instantly.
 

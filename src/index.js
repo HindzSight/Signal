@@ -4,7 +4,8 @@ const port = Number(process.env.PORT || 8787);
 const app = createServer();
 
 app.listen(port, '127.0.0.1', () => {
-  console.log(`Folder Share Dashboard listening at http://127.0.0.1:${port}`);
+  console.log(`Signal dashboard: ${app.dashboardUrl()}`);
+  console.log('Open that link (it carries this run\'s access token); the plain address is locked.');
 });
 
 for (const signal of ['SIGINT', 'SIGTERM']) {

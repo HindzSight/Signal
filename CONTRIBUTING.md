@@ -11,7 +11,7 @@ source. Short version:
 ```bash
 npm ci
 npm run build      # compiles the React dashboard into frontend/dist
-npm start           # http://127.0.0.1:8787
+npm start           # prints http://127.0.0.1:8787/?token=... - open that
 ```
 
 For UI work, run `npm start` and `npm run dev:ui` side by side for hot reload

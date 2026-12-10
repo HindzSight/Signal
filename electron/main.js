@@ -53,8 +53,7 @@ async function start() {
     appServer.server.once('error', reject);
     appServer.listen(0, '127.0.0.1', resolve);
   });
-  const port = appServer.server.address().port;
-  await mainWindow.loadURL(`http://127.0.0.1:${port}/`);
+  await mainWindow.loadURL(appServer.dashboardUrl());
 }
 
 app.whenReady().then(start);
