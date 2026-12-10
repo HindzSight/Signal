@@ -11,7 +11,7 @@ directly off your disk while the tunnel is open.
 Signal is free and open source. **[hindzsight.github.io/Signal](https://hindzsight.github.io/Signal/)**
 has the full pitch and always links the latest build for your platform, or grab
 it straight from **[the releases page](https://github.com/HindzSight/Signal/releases/latest)**.
-Mac, Windows, and Linux, no separate `cloudflared` install needed, it's bundled in.
+Mac, Windows, Linux and Android, no separate `cloudflared` install needed, it's bundled in.
 
 > 📖 **Just want to run it?** See **[RUNNING.md](RUNNING.md)** for a step-by-step
 > local setup guide.
@@ -26,14 +26,33 @@ Recipients can also select multiple files (or a whole folder) and download them 
 
 ![Multi-select download on the recipient page](docs/screenshots/receiver-select.png)
 
+Both screens are built with [Liquid Glass UI](https://liquidglass.onemorethink.dev),
+and you can click through live demos of each on
+[the landing page](https://hindzsight.github.io/Signal/) (nothing is shared; the
+network is faked in your browser).
+
+## Releases
+
+Every release ships installers for macOS (Apple Silicon and Intel), Windows,
+Linux and Android, built by [`release.yml`](.github/workflows/release.yml). The
+full list with notes is on **[the releases page](https://github.com/HindzSight/Signal/releases)**.
+
+| Version | Highlights |
+|---|---|
+| [v0.5.1](https://github.com/HindzSight/Signal/releases/tag/v0.5.1) | Android: shares open (cloudflared now trusts Android's certificate store), shorter tunnel errors, asks once to skip battery optimisation. |
+| [v0.5.0](https://github.com/HindzSight/Signal/releases/tag/v0.5.0) | Recipient page rebuilt with Liquid Glass (glass checkboxes, cleaner toolbar). Android: in-app folder browser that can share any folder, `Download` included. |
+| [v0.4.0](https://github.com/HindzSight/Signal/releases/tag/v0.4.0) | Liquid Glass dashboard on desktop and Android. |
+| [v0.3.0](https://github.com/HindzSight/Signal/releases/tag/v0.3.0) | First Android APK; dashboard locked to a per-launch token; zip, range and passcode hardening; pinned, checksummed cloudflared. |
+| [v0.2.1](https://github.com/HindzSight/Signal/releases/tag/v0.2.1) | Desktop builds for Mac, Windows and Linux. |
+
 ## How it works
 
 - A local **Node HTTP server** (`src/`) spawns `cloudflared`, opens the native OS
   folder picker, streams files with HTTP range/resume support, and pushes live
   transfer telemetry over Server-Sent Events.
-- The **dashboard UI** (`frontend/`) is a Vite + React + TypeScript app built on
-  [shadcn/ui](https://ui.shadcn.com) (new-york style) with a custom "SIGNAL"
-  theme. The Node server serves the built app to you locally; your recipients
+- The **dashboard UI** (`frontend/`) is a Vite + React + TypeScript app using
+  [Liquid Glass UI](https://liquidglass.onemorethink.dev) controls (vendored in
+  `frontend/src/components/liquid-glass/`, MIT) with a custom "SIGNAL" theme. The Node server serves the built app to you locally; your recipients
   only ever see the `/s/<id>` recipient page (`frontend/src/recipient/`) through the tunnel.
 
 ## Android app
