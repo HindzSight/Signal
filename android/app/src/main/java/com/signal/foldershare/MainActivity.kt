@@ -2,6 +2,7 @@ package com.signal.foldershare
 
 import android.Manifest
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -11,7 +12,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
-import android.provider.DocumentsContract
+import android.os.storage.StorageManager
 import android.provider.Settings
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
@@ -154,35 +155,52 @@ class MainActivity : Activity() {
         super.onDestroy()
     }
 
-    /** Called on a server thread; blocks until the user picks a folder or backs out. */
+    /**
+     * Called on a server thread; blocks until the user picks a folder or backs out.
+     *
+     * An in-app folder browser rather than Android's system picker: that picker
+     * refuses the top of internal storage and Download ("Can't use this folder"),
+     * and with All files access we can read real paths directly anyway.
+     */
     fun pickFolder(): String? {
         val future = CompletableFuture<String?>()
         pendingPick = future
-        runOnUiThread { startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), PICK_FOLDER) }
+        runOnUiThread {
+            if (!Environment.isExternalStorageManager()) {
+                Toast.makeText(this, "Allow \"All files access\" for Signal first", Toast.LENGTH_LONG).show()
+                startActivity(Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:$packageName")))
+                future.complete(null)
+            } else {
+                showFolder(null, future)
+            }
+        }
         return runCatching { future.get(10, TimeUnit.MINUTES) }.getOrNull()
     }
 
-    @Deprecated("Activity result API needs AndroidX; this app has no dependencies on it")
-    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode != PICK_FOLDER) return
-        val path = data?.data?.takeIf { resultCode == RESULT_OK }?.let(::treeUriToPath)
-        if (data?.data != null && path == null) Toast.makeText(this, "Pick a folder on this phone's storage or SD card", Toast.LENGTH_LONG).show()
-        pendingPick?.complete(path)
-        pendingPick = null
-    }
-
-    /**
-     * The picker returns a content:// tree URI. With "All files access" the
-     * server reads the real directory, so map external-storage URIs
-     * ("primary:DCIM/Camera", "1A2B-3C4D:Movies") back to their paths. Other
-     * providers (Drive, Downloads shortcut) have no path and are rejected.
-     */
-    private fun treeUriToPath(uri: Uri): String? {
-        if (uri.authority != "com.android.externalstorage.documents") return null
-        val (volume, relative) = DocumentsContract.getTreeDocumentId(uri).split(":", limit = 2).let { it[0] to it.getOrElse(1) { "" } }
-        val base = if (volume == "primary") Environment.getExternalStorageDirectory().path else "/storage/$volume"
-        return File(base, relative).path
+    /** One level of the browser. `null` is the top: internal storage plus any SD cards. */
+    private fun showFolder(dir: File?, result: CompletableFuture<String?>) {
+        val volumes = getSystemService(StorageManager::class.java).storageVolumes.mapNotNull { v ->
+            v.directory?.let { (v.getDescription(this) ?: it.name) to it }
+        }
+        val entries: List<Pair<String, File?>> = when {
+            dir == null -> volumes.map { (name, path) -> "\uD83D\uDCBE  $name" to path }
+            else -> buildList {
+                // Up goes to the volume list from a volume's top, else to the parent folder.
+                add("\u2191  Up" to dir.parentFile.takeIf { volumes.none { (_, v) -> v == dir } })
+                dir.listFiles { f -> f.isDirectory && !f.isHidden }.orEmpty()
+                    .sortedBy { it.name.lowercase() }
+                    .forEach { add("\uD83D\uDCC1  ${it.name}" to it) }
+            }
+        }
+        val title = dir?.let { d -> volumes.firstOrNull { (_, v) -> d.path.startsWith(v.path) }
+            ?.let { (name, v) -> name + d.path.removePrefix(v.path) } ?: d.path } ?: "Choose a folder to share"
+        val builder = AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle(title)
+            .setItems(entries.map { it.first }.toTypedArray()) { _, i -> showFolder(entries[i].second, result) }
+            .setNegativeButton("Cancel") { _, _ -> result.complete(null) }
+            .setOnCancelListener { result.complete(null) }
+        if (dir != null) builder.setPositiveButton("Share this folder") { _, _ -> result.complete(dir.path) }
+        builder.show()
     }
 
     private inner class ClipboardBridge {
@@ -192,7 +210,4 @@ class MainActivity : Activity() {
         }
     }
 
-    private companion object {
-        const val PICK_FOLDER = 1
-    }
 }
