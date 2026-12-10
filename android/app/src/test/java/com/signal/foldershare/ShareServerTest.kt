@@ -292,6 +292,16 @@ class ShareServerTest {
         assertEquals(200, get(port, "/assets/app.js").status)
     }
 
+    @Test fun `a failed tunnel reports cloudflared's failing line, not its whole banner`() {
+        val manager = ShareManager({
+            ProcessBuilder("sh", "-c", "echo '2026-12-10T14:14:49Z INF Thank you for trying Cloudflare Tunnel.'; " +
+                "echo '2026-12-10T14:14:49Z INF Requesting new quick Tunnel on trycloudflare.com...'; " +
+                "echo 'failed to request quick Tunnel: x509: certificate signed by unknown authority'").redirectErrorStream(true).start()
+        }, { true })
+        try { manager.create(tempDir().toString(), 1.0); fail("expected an exception") }
+        catch (e: IllegalStateException) { assertEquals("failed to request quick Tunnel: x509: certificate signed by unknown authority", e.message) }
+    }
+
     // Files.writeString isn't in android.jar, which these tests compile against.
     private fun write(path: Path, text: String) { Files.write(path, text.toByteArray()) }
 

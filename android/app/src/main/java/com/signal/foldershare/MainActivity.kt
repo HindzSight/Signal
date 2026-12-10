@@ -12,6 +12,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
+import android.os.PowerManager
 import android.os.storage.StorageManager
 import android.provider.Settings
 import android.webkit.CookieManager
@@ -30,6 +31,8 @@ import java.util.concurrent.TimeUnit
  * active, [SignalService] keeps the process in the foreground so Android
  * doesn't kill the tunnel when the screen turns off.
  */
+private val ANDROID_CA_DIRS = listOf("/apex/com.android.conscrypt/cacerts", "/system/etc/security/cacerts")
+
 object Signal {
     val localToken = randomToken(24)
     @Volatile var activity: MainActivity? = null
@@ -46,7 +49,14 @@ object Signal {
             startTunnel = { target ->
                 ProcessBuilder(cloudflared.path, "tunnel", "--no-autoupdate", "--metrics", "127.0.0.1:0", "--url", target)
                     .redirectErrorStream(true)
-                    .apply { environment()["HOME"] = app.filesDir.path; environment()["SIGNAL_DNS"] = dnsServers(app) }
+                    .apply {
+                        environment()["HOME"] = app.filesDir.path
+                        environment()["SIGNAL_DNS"] = dnsServers(app)
+                        // cloudflared looks for trusted CAs in Linux paths Android doesn't have
+                        // ("x509: certificate signed by unknown authority"); point it at
+                        // Android's own store (the APEX one from Android 14, else the system one).
+                        environment()["SSL_CERT_DIR"] = ANDROID_CA_DIRS.filter { File(it).isDirectory }.joinToString(":")
+                    }
                     .start()
             },
             cloudflaredAvailable = { cloudflared.canExecute() },
@@ -138,7 +148,23 @@ class MainActivity : Activity() {
             askedForStorage = true
             Toast.makeText(this, "Allow \"All files access\" so Signal can share your folders", Toast.LENGTH_LONG).show()
             startActivity(Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:$packageName")))
+        } else if (Environment.isExternalStorageManager()) {
+            askToSkipBatteryOptimisation()
         }
+    }
+
+    /**
+     * Some phones (Xiaomi, Oppo, Vivo, at times Samsung) kill background apps
+     * even with a foreground service running, which ends every share. Ask once
+     * to be left out of battery optimisation; the user can say no.
+     */
+    @android.annotation.SuppressLint("BatteryLife") // a Play policy; this app is sideloaded
+    private fun askToSkipBatteryOptimisation() {
+        val prefs = getSharedPreferences("signal", MODE_PRIVATE)
+        if (prefs.getBoolean("asked_battery", false)) return
+        if (getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName)) return
+        prefs.edit().putBoolean("asked_battery", true).apply()
+        runCatching { startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName"))) }
     }
 
     @Deprecated("Activity result API needs AndroidX; this app has no dependencies on it")

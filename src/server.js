@@ -84,7 +84,7 @@ export class ShareManager {
     const output = chunk => { const line = String(chunk); logs.push(line); if (logs.length > 12) logs.shift(); outputBuffer = `${outputBuffer}${line}`.slice(-8_000); const match = outputBuffer.match(TUNNEL_URL); if (match) { share.url = `${match[0]}/s/${share.id}`; finish(null, share.url); } };
     tunnel.stdout?.on('data', output); tunnel.stderr?.on('data', output);
     tunnel.once('error', error => finish(error));
-    tunnel.once('exit', code => { if (!settled) { const detail = logs.join('').replace(/\s+/g, ' ').trim(); finish(new Error(detail || `cloudflared exited before creating a tunnel (${code ?? 'unknown'})`)); } if (!share.stopping) this.stop(share.id); });
+    tunnel.once('exit', code => { if (!settled) { const lines = logs.join('').split('\n').map(l => l.trim()).filter(Boolean); const detail = (lines.findLast(l => /failed| ERR /i.test(l)) ?? lines.at(-1) ?? '').replace(/^\S+ (INF|ERR|WRN) /, ''); finish(new Error(detail || `cloudflared exited before creating a tunnel (${code ?? 'unknown'})`)); } if (!share.stopping) this.stop(share.id); });
     setTimeout(() => finish(new Error('Timed out waiting for Cloudflare Quick Tunnel. Check your internet connection or firewall.')), 12_000).unref();
   }); }
   stop(id) { const share = this.shares.get(id); if (!share) return false; share.stopping = true; clearTimeout(share.timer); this.shares.delete(id); share.tunnel?.kill(); this.emit(); return true; }

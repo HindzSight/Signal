@@ -179,7 +179,10 @@ class ShareManager(
         if (!found.await(tunnelTimeoutMs, TimeUnit.MILLISECONDS))
             throw IllegalStateException("Timed out waiting for Cloudflare Quick Tunnel. Check your internet connection.")
         if (share.url == null) {
-            val detail = synchronized(logs) { logs.joinToString(" ") }.ifBlank { "cloudflared exited before creating a tunnel" }
+            // The failing line, not cloudflared's whole banner.
+            val detail = synchronized(logs) { logs.lastOrNull { it.contains("failed", true) || it.contains(" ERR ") } ?: logs.lastOrNull() }
+                ?.replace(Regex("^\\S+ (INF|ERR|WRN) "), "")
+                ?: "cloudflared exited before creating a tunnel"
             throw IllegalStateException(detail)
         }
     }
