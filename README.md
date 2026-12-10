@@ -138,6 +138,11 @@ Open the backend's printed link once (it sets the access cookie, which the
 Vite page then shares), then use http://127.0.0.1:5173. Vite proxies `/api`, `/s/`, and the recipient stylesheet to the backend, so the
 dev server behaves exactly like production.
 
+The landing page (hindzsight.github.io/Signal) lives in `frontend/site/` and
+shares the dashboard's theme and [Liquid Glass](https://liquidglass.onemorethink.dev)
+components. Preview it with `npm --prefix frontend run dev:site`; pushing to
+`main` deploys it through `.github/workflows/pages.yml`.
+
 ## Security notes
 
 - The dashboard binds only to loopback. Public file pages are reachable only
