@@ -1,7 +1,8 @@
-name: Release desktop builds
+name: Release builds
 
 # Push a version tag (e.g. `git tag v0.2.0 && git push origin v0.2.0`) to build
-# the Mac, Windows, and Linux installers and publish them to a GitHub Release.
+# the Mac, Windows, and Linux installers plus the Android APK, and publish them
+# to a GitHub Release.
 #
 # electron-builder's own "--publish" flow is NOT used here: when no release
 # exists yet for a tag, it creates one - and if two platform jobs both hit
@@ -19,6 +20,9 @@ on:
     tags:
       - "v*"
 
+# Tag names reach run: scripts only through $GITHUB_REF_NAME (an env var), never
+# ${{ }} interpolation, so a crafted tag can't inject shell commands.
+
 permissions:
   contents: write
 
@@ -33,8 +37,8 @@ jobs:
         # repo from - --repo must stay explicit here (unlike the jobs below,
         # which do check the repo out).
         run: |
-          gh release view "${{ github.ref_name }}" --repo "${{ github.repository }}" >/dev/null 2>&1 || \
-          gh release create "${{ github.ref_name }}" --repo "${{ github.repository }}" --draft --title "${{ github.ref_name }}" --generate-notes
+          gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --title "$GITHUB_REF_NAME" --generate-notes
 
   mac:
     needs: create-release
@@ -54,7 +58,7 @@ jobs:
       - name: Upload installers to the release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release upload "${{ github.ref_name }}" --clobber release/*.dmg release/*.zip
+        run: gh release upload "$GITHUB_REF_NAME" --clobber release/*.dmg release/*.zip
 
   windows:
     needs: create-release
@@ -76,7 +80,7 @@ jobs:
         # commands the way bash does, so resolve the file path explicitly.
         run: |
           $installer = Get-ChildItem -Path release -Filter "Signal Setup*.exe" | Select-Object -First 1 -ExpandProperty FullName
-          gh release upload "${{ github.ref_name }}" --clobber $installer
+          gh release upload "$env:GITHUB_REF_NAME" --clobber $installer
 
   linux:
     needs: create-release
@@ -93,14 +97,62 @@ jobs:
       - name: Upload installer to the release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release upload "${{ github.ref_name }}" --clobber release/*.AppImage
+        run: gh release upload "$GITHUB_REF_NAME" --clobber release/*.AppImage
 
-  publish-release:
-    needs: [mac, windows, linux]
+  android:
+    needs: create-release
     runs-on: ubuntu-latest
     steps:
-      - name: Publish the release now that both installers are attached
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      # GOTOOLCHAIN=auto in the build script fetches whatever Go version the
+      # pinned cloudflared release needs; this just has to be new enough to do that.
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+          cache: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.11.1
+      - run: npm ci
+      - run: npm run build
+      - run: scripts/build-cloudflared-android.sh
+      # The APK must always be signed with the same key, or installed copies
+      # can't update to it. Fail rather than ship one signed with a throwaway key.
+      - name: Restore signing keystore
+        env:
+          SIGNAL_KEYSTORE_BASE64: ${{ secrets.SIGNAL_KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "$SIGNAL_KEYSTORE_BASE64" ]; then echo "::error::SIGNAL_KEYSTORE_BASE64 secret is not set - see android/README.md"; exit 1; fi
+          echo "$SIGNAL_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/signal.keystore"
+      - name: Test and build the APK
+        working-directory: android
+        env:
+          SIGNAL_KEYSTORE: ${{ runner.temp }}/signal.keystore
+          SIGNAL_KEYSTORE_PASSWORD: ${{ secrets.SIGNAL_KEYSTORE_PASSWORD }}
+          SIGNAL_KEY_ALIAS: ${{ secrets.SIGNAL_KEY_ALIAS }}
+          SIGNAL_KEY_PASSWORD: ${{ secrets.SIGNAL_KEY_PASSWORD }}
+        run: gradle --no-daemon testReleaseUnitTest assembleRelease
+      - name: Upload APK to the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          apk="Signal-${GITHUB_REF_NAME#v}-arm64.apk"
+          cp android/app/build/outputs/apk/release/app-release.apk "$apk"
+          gh release upload "$GITHUB_REF_NAME" --clobber "$apk"
+
+  publish-release:
+    needs: [mac, windows, linux, android]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Publish the release now that every build is attached
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         # No checkout in this job either - see the note on create-release.
-        run: gh release edit "${{ github.ref_name }}" --repo "${{ github.repository }}" --draft=false
+        run: gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false
