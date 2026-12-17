@@ -130,7 +130,7 @@ export function CreateSharePanel() {
               icon={<Send className="size-4" />}
               onAction={create}
               onActionError={(error) => toast.error((error as Error).message)}
-              pendingLabel="Opening channel…"
+              pendingLabel="Opening channel, up to a minute…"
               successLabel="Channel open"
               resetAfter={1800}
             >

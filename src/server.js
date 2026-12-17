@@ -1,4 +1,6 @@
 import http from 'node:http';
+import https from 'node:https';
+import dns from 'node:dns';
 import { spawn, execFile } from 'node:child_process';
 import { createHash, randomBytes, scryptSync, timingSafeEqual, createHmac, createCipheriv, createDecipheriv } from 'node:crypto';
 import fs from 'node:fs';
@@ -13,6 +15,33 @@ const LOCAL_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]']);
 // api.trycloudflare.com shows up in cloudflared's own error lines; it is never a tunnel URL.
 const TUNNEL_URL = /https:\/\/(?!api\.)[a-z0-9-]+\.trycloudflare\.com/i;
 const MAX_TRANSFERS = 50;
+// A new quick tunnel can take a minute or more before Cloudflare routes it
+// (measured: DNS after ~60-80s, first page after ~70s). Shares stay
+// "starting", with no link to copy, until the link really opens.
+const READY_TIMEOUT_MS = 180_000;
+const READY_POLL_MS = 2_000;
+const READY_PATH = '/signal-ready';
+
+/**
+ * Whether the new tunnel already serves this server's pages, checked without a
+ * DNS lookup of the new name: asking a public resolver too early makes it
+ * remember "no such name" for a minute or more, which would break the link
+ * for a recipient using that resolver. Instead connect to Cloudflare's edge
+ * (where api.trycloudflare.com lives) and ask for the new name over TLS.
+ */
+export async function tunnelReachable(base) {
+  const host = new URL(base).hostname;
+  try {
+    const { address } = await dns.promises.lookup('api.trycloudflare.com', { family: 4 });
+    return await new Promise(resolve => {
+      const req = https.request({ host: address, servername: host, port: 443, path: READY_PATH, headers: { host }, timeout: 5_000 }, res => { res.resume(); resolve(res.statusCode === 204); });
+      req.on('timeout', () => req.destroy());
+      req.on('error', () => resolve(false));
+      req.end();
+    });
+  } catch { return false; }
+}
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const AUTH_LIMIT = { attempts: 10, windowMs: 10 * 60 * 1000 };
 
 // The built React dashboard (frontend/dist). When present it replaces the
@@ -59,7 +88,7 @@ export async function resolveSharedFile(share, relative) {
 }
 
 export class ShareManager {
-  constructor({ spawnProcess = spawn, exec = execFile, tunnelTarget = 'http://127.0.0.1:8787' } = {}) { this.shares = new Map(); this.listeners = new Set(); this.spawnProcess = spawnProcess; this.exec = exec; this.secret = randomBytes(32); this.tunnelTarget = tunnelTarget; this.lastEmit = new WeakMap(); }
+  constructor({ spawnProcess = spawn, exec = execFile, tunnelTarget = 'http://127.0.0.1:8787', probe = tunnelReachable, readyTimeoutMs = READY_TIMEOUT_MS, readyPollMs = READY_POLL_MS } = {}) { this.shares = new Map(); this.listeners = new Set(); this.spawnProcess = spawnProcess; this.exec = exec; this.probe = probe; this.readyTimeoutMs = readyTimeoutMs; this.readyPollMs = readyPollMs; this.secret = randomBytes(32); this.tunnelTarget = tunnelTarget; this.lastEmit = new WeakMap(); }
   emit() { const snapshot = this.list(); for (const listener of this.listeners) listener(snapshot); }
   list() { return [...this.shares.values()].map(s => ({ id: s.id, name: s.name, url: s.url, expiresAt: s.expiresAt, status: s.status, transfers: [...s.transfers.values()] })); }
   async cloudflaredAvailable() { return new Promise(resolve => this.exec('cloudflared', ['--version'], { windowsHide: true }, error => resolve(!error))); }
@@ -72,20 +101,34 @@ export class ShareManager {
     const id = randomBytes(18).toString('base64url'); const passcode = readablePasscode();
     const share = { id, root, rootReal: await fsp.realpath(root), name: path.basename(root), passcodeHash: hashPasscode(passcode), passcodeCipher: encryptPasscode(passcode, this.secret), expiresAt: Date.now() + Number(expiresInHours) * HOURS, status: 'starting', url: null, tunnel: null, transfers: new Map(), authFailures: new Map(), stopping: false };
     this.shares.set(id, share); this.emit();
-    try { await this.startTunnel(share); share.status = 'active'; this.scheduleExpiry(share); this.emit(); return { share: this.publicShare(share), passcode }; }
+    try { const base = await this.startTunnel(share); await this.waitUntilReachable(share, base); share.url = `${base}/s/${share.id}`; share.status = 'active'; this.scheduleExpiry(share); this.emit(); return { share: this.publicShare(share), passcode }; }
     catch (error) { share.stopping = true; share.tunnel?.kill(); this.shares.delete(id); this.emit(); throw error; }
   }
   publicShare(s) { return { id: s.id, name: s.name, url: s.url, expiresAt: s.expiresAt, status: s.status, transfers: [...s.transfers.values()] }; }
   credentials(id) { const share = this.get(id); if (!share) return null; if (!share.passcodeCipher) throw new Error('This share was created before passcode recovery was available. Create a new share to copy its passcode again.'); return { url: share.url, passcode: decryptPasscode(share.passcodeCipher, this.secret) }; }
   scheduleExpiry(share) { share.timer = setTimeout(() => this.stop(share.id), Math.max(0, share.expiresAt - Date.now())); }
+  // Polls until the link opens, or gives up after readyTimeoutMs and shows it
+  // anyway (it usually starts working soon after). Throws if the share was
+  // stopped or cloudflared exited meanwhile.
+  async waitUntilReachable(share, base) {
+    const deadline = Date.now() + this.readyTimeoutMs;
+    while (Date.now() < deadline) {
+      if (share.stopping) throw new Error('cloudflared exited before the link was ready');
+      if (await this.probe(base)) return;
+      await sleep(this.readyPollMs);
+    }
+    if (share.stopping) throw new Error('cloudflared exited before the link was ready');
+  }
+  // Resolves with the tunnel's base URL once cloudflared has both printed it
+  // and registered a connection to Cloudflare's edge.
   startTunnel(share) { return new Promise((resolve, reject) => {
-    let settled = false; let outputBuffer = ''; const logs = []; const finish = (error, url) => { if (settled) return; settled = true; error ? reject(error) : resolve(url); };
+    let settled = false; let outputBuffer = ''; let base = null; let registered = false; const logs = []; const finish = (error, url) => { if (settled) return; settled = true; error ? reject(error) : resolve(url); };
     const tunnel = this.spawnProcess('cloudflared', ['tunnel', '--no-autoupdate', '--url', this.tunnelTarget], { windowsHide: true }); share.tunnel = tunnel;
-    const output = chunk => { const line = String(chunk); logs.push(line); if (logs.length > 12) logs.shift(); outputBuffer = `${outputBuffer}${line}`.slice(-8_000); const match = outputBuffer.match(TUNNEL_URL); if (match) { share.url = `${match[0]}/s/${share.id}`; finish(null, share.url); } };
+    const output = chunk => { const line = String(chunk); logs.push(line); if (logs.length > 12) logs.shift(); outputBuffer = `${outputBuffer}${line}`.slice(-8_000); base ??= outputBuffer.match(TUNNEL_URL)?.[0]; registered ||= /Registered tunnel connection/.test(outputBuffer); if (base && registered) finish(null, base); };
     tunnel.stdout?.on('data', output); tunnel.stderr?.on('data', output);
     tunnel.once('error', error => finish(error));
     tunnel.once('exit', code => { if (!settled) { const lines = logs.join('').split('\n').map(l => l.trim()).filter(Boolean); const detail = (lines.findLast(l => /failed| ERR /i.test(l)) ?? lines.at(-1) ?? '').replace(/^\S+ (INF|ERR|WRN) /, ''); finish(new Error(detail || `cloudflared exited before creating a tunnel (${code ?? 'unknown'})`)); } if (!share.stopping) this.stop(share.id); });
-    setTimeout(() => finish(new Error('Timed out waiting for Cloudflare Quick Tunnel. Check your internet connection or firewall.')), 12_000).unref();
+    setTimeout(() => finish(new Error('Timed out waiting for Cloudflare Quick Tunnel. Check your internet connection or firewall.')), 30_000).unref();
   }); }
   stop(id) { const share = this.shares.get(id); if (!share) return false; share.stopping = true; clearTimeout(share.timer); this.shares.delete(id); share.tunnel?.kill(); this.emit(); return true; }
   stopAll() { for (const id of [...this.shares.keys()]) this.stop(id); }
@@ -283,6 +326,8 @@ export function createServer(options = {}) {
         if (!safeEqual(url.searchParams.get('token'), localToken)) return text(res, 401, 'Invalid dashboard link.');
         res.writeHead(302, { location: '/', 'set-cookie': `signal_local=${localToken}; Path=/; HttpOnly; SameSite=Strict` }); return res.end();
       }
+      // Answers the readiness probe (tunnelReachable) through the tunnel; says nothing else.
+      if (url.pathname === READY_PATH) { res.writeHead(204); return res.end(); }
       if (local && !isLocal && url.pathname === '/') return text(res, 401, 'Open the dashboard from the link Signal printed when it started (it includes an access token).');
       if (handleStaticAssets(res, url, isLocal)) return;
       if (await handleApi(req, res, url, isLocal, manager, options)) return;

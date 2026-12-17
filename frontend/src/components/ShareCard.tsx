@@ -80,7 +80,7 @@ export function ShareCard({
           {pending ? (
             <span className="flex items-center gap-2 py-1.5 font-mono text-xs text-muted-foreground">
               <Radio className="size-3.5 animate-pulse text-primary" />
-              establishing secure channel…
+              establishing secure channel · the link appears once it opens (can take a minute)
             </span>
           ) : (
             <code className="flex-1 truncate py-1.5 font-mono text-xs text-foreground/85">

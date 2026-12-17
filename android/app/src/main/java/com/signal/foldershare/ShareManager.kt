@@ -33,6 +33,35 @@ private val unb64 = Base64.getUrlDecoder()
 // api.trycloudflare.com shows up in cloudflared's own error lines; it is never a tunnel URL.
 private val TUNNEL_URL = Regex("https://(?!api\\.)[a-z0-9-]+\\.trycloudflare\\.com", RegexOption.IGNORE_CASE)
 private const val MAX_TRANSFERS = 50
+// A new quick tunnel can take a minute or more before Cloudflare routes it
+// (measured: DNS after ~60-80s, first page after ~70s). Shares stay
+// "starting", with no link to copy, until the link really opens.
+private const val READY_TIMEOUT_MS = 180_000L
+const val READY_PATH = "/signal-ready"
+
+/**
+ * Whether the new tunnel already serves this server's pages, checked without a
+ * DNS lookup of the new name: asking a resolver too early makes it remember
+ * "no such name" for a minute or more, which would break the link for a
+ * recipient using that resolver. Instead connect to Cloudflare's edge (where
+ * api.trycloudflare.com lives) and ask for the new name over TLS.
+ */
+fun tunnelReachable(base: String): Boolean = runCatching {
+    val host = java.net.URI(base).host
+    val edge = java.net.InetAddress.getByName("api.trycloudflare.com")
+    java.net.Socket().use { raw ->
+        raw.connect(java.net.InetSocketAddress(edge, 443), 5_000)
+        raw.soTimeout = 5_000
+        // Passing the host gives TLS the right SNI; HTTPS identification checks the certificate against it.
+        val tls = (javax.net.ssl.SSLSocketFactory.getDefault() as javax.net.ssl.SSLSocketFactory)
+            .createSocket(raw, host, 443, true) as javax.net.ssl.SSLSocket
+        tls.sslParameters = tls.sslParameters.apply { endpointIdentificationAlgorithm = "HTTPS" }
+        tls.startHandshake()
+        tls.outputStream.write("GET $READY_PATH HTTP/1.1\r\nHost: $host\r\nConnection: close\r\n\r\n".toByteArray())
+        tls.outputStream.flush()
+        tls.inputStream.bufferedReader().readLine()?.split(" ")?.getOrNull(1) == "204"
+    }
+}.getOrDefault(false)
 private const val AUTH_ATTEMPTS = 10
 private const val AUTH_WINDOW_MS = 10 * 60 * 1000L
 
@@ -113,6 +142,10 @@ class ShareManager(
     private val startTunnel: (target: String) -> Process,
     val cloudflaredAvailable: () -> Boolean,
     private val tunnelTimeoutMs: Long = 30_000,
+    /** Whether the tunnel at this base URL already serves our pages; see [tunnelReachable]. */
+    private val probe: (base: String) -> Boolean = ::tunnelReachable,
+    private val readyTimeoutMs: Long = READY_TIMEOUT_MS,
+    private val readyPollMs: Long = 2_000,
 ) {
     private val shares = ConcurrentHashMap<String, Share>()
     private val secret = ByteArray(32).also(random::nextBytes)
@@ -148,7 +181,9 @@ class ShareManager(
         shares[share.id] = share
         emit()
         try {
-            awaitTunnel(share)
+            val base = awaitTunnel(share)
+            waitUntilReachable(share, base)
+            share.url = "$base/s/${share.id}"
         } catch (e: Exception) {
             share.stopping = true
             share.tunnel?.destroy()
@@ -162,15 +197,35 @@ class ShareManager(
         return JSONObject().put("share", share.json()).put("passcode", passcode)
     }
 
-    private fun awaitTunnel(share: Share) {
+    /**
+     * Polls until the link opens, or gives up after [readyTimeoutMs] and shows
+     * it anyway (it usually starts working soon after). Throws if the share
+     * was stopped or cloudflared exited meanwhile.
+     */
+    private fun waitUntilReachable(share: Share, base: String) {
+        val deadline = System.currentTimeMillis() + readyTimeoutMs
+        while (System.currentTimeMillis() < deadline) {
+            check(!share.stopping) { "cloudflared exited before the link was ready" }
+            if (probe(base)) return
+            Thread.sleep(readyPollMs)
+        }
+        check(!share.stopping) { "cloudflared exited before the link was ready" }
+    }
+
+    /** Returns the tunnel's base URL once cloudflared has printed it and registered a connection to Cloudflare's edge. */
+    private fun awaitTunnel(share: Share): String {
         val process = startTunnel(tunnelTarget)
         share.tunnel = process
         val found = CountDownLatch(1)
         val logs = ArrayDeque<String>()
+        var base: String? = null
+        var registered = false
         thread(name = "cloudflared-${share.id}", isDaemon = true) {
             process.inputStream.bufferedReader().forEachLine { line ->
                 synchronized(logs) { logs.addLast(line); if (logs.size > 12) logs.removeFirst() }
-                if (share.url == null) TUNNEL_URL.find(line)?.let { share.url = "${it.value}/s/${share.id}"; found.countDown() }
+                if (base == null) base = TUNNEL_URL.find(line)?.value
+                if (line.contains("Registered tunnel connection")) registered = true
+                if (base != null && registered) found.countDown()
             }
             // Output ends when cloudflared exits; a share whose tunnel died is useless.
             found.countDown()
@@ -178,13 +233,15 @@ class ShareManager(
         }
         if (!found.await(tunnelTimeoutMs, TimeUnit.MILLISECONDS))
             throw IllegalStateException("Timed out waiting for Cloudflare Quick Tunnel. Check your internet connection.")
-        if (share.url == null) {
+        val ready = base?.takeIf { registered }
+        if (ready == null) {
             // The failing line, not cloudflared's whole banner.
             val detail = synchronized(logs) { logs.lastOrNull { it.contains("failed", true) || it.contains(" ERR ") } ?: logs.lastOrNull() }
                 ?.replace(Regex("^\\S+ (INF|ERR|WRN) "), "")
                 ?: "cloudflared exited before creating a tunnel"
             throw IllegalStateException(detail)
         }
+        return ready
     }
 
     fun credentials(id: String): JSONObject? {

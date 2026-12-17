@@ -15,6 +15,8 @@ import java.nio.file.Files
 import java.nio.file.Path
 
 // Mirrors test/server.test.js so the Kotlin port keeps the desktop server's behaviour.
+private const val REGISTERED = "2026-12-17T12:00:00Z INF Registered tunnel connection connIndex=0"
+
 class ShareServerTest {
     private val cleanup = mutableListOf<Path>()
     private var server: ShareServer? = null
@@ -27,8 +29,9 @@ class ShareServerTest {
     private fun tempDir() = Files.createTempDirectory("folder-share-").also { cleanup.add(it) }
 
     /** Stand-in for cloudflared: prints a tunnel URL (split across two writes, as the real one can) and waits. */
-    private fun fakeTunnel(output: String = "Your quick Tunnel has been created! https://verify.trycloudflare.com") =
-        ShareManager({ ProcessBuilder("sh", "-c", "printf '%s\\n' '$output'; sleep 60").redirectErrorStream(true).start() }, { true })
+    private fun fakeTunnel(output: String = "Your quick Tunnel has been created! https://verify.trycloudflare.com", probe: (String) -> Boolean = { true }) =
+        ShareManager({ ProcessBuilder("sh", "-c", "printf '%s\\n' '$output' '$REGISTERED'; sleep 60").redirectErrorStream(true).start() }, { true },
+            probe = probe, readyPollMs = 5)
 
     private class Started(val port: Int, val id: String, val cookie: String, val manager: ShareManager)
 
@@ -201,9 +204,9 @@ class ShareServerTest {
 
     @Test fun `error lines naming api trycloudflare com are not taken as the tunnel url`() {
         val manager = ShareManager({
-            ProcessBuilder("sh", "-c", "echo 'failed: Post \"https://api.trycloudflare.com/tunnel\"'; echo 'https://real-one.trycloudflare.com'; sleep 60")
+            ProcessBuilder("sh", "-c", "echo 'failed: Post \"https://api.trycloudflare.com/tunnel\"'; echo 'https://real-one.trycloudflare.com'; echo '$REGISTERED'; sleep 60")
                 .redirectErrorStream(true).start()
-        }, { true })
+        }, { true }, probe = { true })
         val share = manager.create(tempDir().toString(), 1.0).getJSONObject("share")
         assertEquals("https://real-one.trycloudflare.com/s/${share.getString("id")}", share.getString("url"))
         manager.stopAll()
@@ -297,9 +300,28 @@ class ShareServerTest {
             ProcessBuilder("sh", "-c", "echo '2026-12-10T14:14:49Z INF Thank you for trying Cloudflare Tunnel.'; " +
                 "echo '2026-12-10T14:14:49Z INF Requesting new quick Tunnel on trycloudflare.com...'; " +
                 "echo 'failed to request quick Tunnel: x509: certificate signed by unknown authority'").redirectErrorStream(true).start()
-        }, { true })
+        }, { true }, probe = { true })
         try { manager.create(tempDir().toString(), 1.0); fail("expected an exception") }
         catch (e: IllegalStateException) { assertEquals("failed to request quick Tunnel: x509: certificate signed by unknown authority", e.message) }
+    }
+
+    @Test fun `a share shows no link until the tunnel is registered and actually reachable`() {
+        var probes = 0
+        val manager = fakeTunnel(probe = { base -> assertEquals("https://verify.trycloudflare.com", base); ++probes >= 3 })
+        val snapshots = mutableListOf<String>()
+        manager.listeners += { snapshots += it }
+        val share = manager.create(tempDir().toString(), 1.0).getJSONObject("share")
+        assertEquals(3, probes)
+        assertEquals("https://verify.trycloudflare.com/s/${share.getString("id")}", share.getString("url"))
+        // While it was being checked, the dashboard saw a starting share with no link.
+        assertTrue(snapshots.any { it.contains("\"status\":\"starting\"") && it.contains("\"url\":null") })
+        manager.stopAll()
+    }
+
+    @Test fun `the readiness path answers 204 through any host`() {
+        val s = startShare(tempDir(), token = "t")
+        val c = URL("http://127.0.0.1:${s.port}/signal-ready").openConnection() as HttpURLConnection
+        assertEquals(204, c.responseCode)
     }
 
     // Files.writeString isn't in android.jar, which these tests compile against.

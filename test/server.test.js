@@ -6,9 +6,10 @@ import fs from 'node:fs/promises';
 import { EventEmitter } from 'node:events';
 import { hashPasscode, verifyPasscode, containedPath, resolveSharedFile, ShareManager, createServer } from '../src/server.js';
 
-function mockTunnelManager(chunks = ['Your quick Tunnel has been created! https://verify.trycloudflare.com']) {
+const REGISTERED = ' INF Registered tunnel connection connIndex=0';
+function mockTunnelManager(chunks = ['Your quick Tunnel has been created! https://verify.trycloudflare.com', REGISTERED], { probe = async () => true, readyPollMs = 5 } = {}) {
   const child = new EventEmitter(); child.stdout = new EventEmitter(); child.stderr = new EventEmitter(); child.kill = () => { child.killed = true; };
-  const manager = new ShareManager({ spawnProcess: () => { queueMicrotask(() => chunks.forEach(chunk => child.stderr.emit('data', chunk))); return child; } });
+  const manager = new ShareManager({ probe, readyPollMs, spawnProcess: () => { queueMicrotask(() => chunks.forEach(chunk => child.stderr.emit('data', chunk))); return child; } });
   return { manager, child };
 }
 
@@ -48,7 +49,7 @@ test('resolved files cannot escape through a symlink', async t => {
 test('a stopped share is immediately unavailable and terminates its tunnel', async () => {
   const folder = await fs.mkdtemp(path.join(os.tmpdir(), 'folder-share-'));
   // URL arrives split across two stderr chunks, as cloudflared's real output can.
-  const { manager, child } = mockTunnelManager(['Your quick Tunnel has been created! https://orange.', 'trycloudflare.com']);
+  const { manager, child } = mockTunnelManager(['Your quick Tunnel has been created! https://orange.', 'trycloudflare.com', REGISTERED]);
   const { share, passcode } = await manager.create({ folderPath: folder, expiresInHours: 1 });
   assert.equal(share.url, `https://orange.trycloudflare.com/s/${share.id}`);
   assert.deepEqual(manager.credentials(share.id), { url: share.url, passcode });
@@ -170,7 +171,7 @@ test('the local api needs the per-launch token cookie and a local origin', async
 
 test('cloudflared error lines naming api.trycloudflare.com are not taken as the tunnel url', async () => {
   const folder = await fs.mkdtemp(path.join(os.tmpdir(), 'folder-share-'));
-  const { manager } = mockTunnelManager(['failed to request quick Tunnel: Post "https://api.trycloudflare.com/tunnel"', ' then https://real-one.trycloudflare.com']);
+  const { manager } = mockTunnelManager(['failed to request quick Tunnel: Post "https://api.trycloudflare.com/tunnel"', ' then https://real-one.trycloudflare.com', REGISTERED]);
   const { share } = await manager.create({ folderPath: folder, expiresInHours: 1 });
   assert.equal(share.url, `https://real-one.trycloudflare.com/s/${share.id}`);
   manager.stopAll();
@@ -220,4 +221,42 @@ test('the recipient page carries the share state, with the folder name escaped',
   assert.equal((await fetch(`http://127.0.0.1:${port}${asset}`)).status, 200);
   await app.close();
   await fs.rm(parent, { recursive: true, force: true });
+});
+
+test('a share shows no link until the tunnel is registered and actually reachable', async () => {
+  const folder = await fs.mkdtemp(path.join(os.tmpdir(), 'folder-share-'));
+  let probes = 0; const seen = [];
+  const { manager } = mockTunnelManager(undefined, { probe: async base => { probes++; seen.push(base); return probes >= 3; } });
+  const snapshots = []; manager.listeners.add(list => snapshots.push(list[0]));
+  const { share } = await manager.create({ folderPath: folder, expiresInHours: 1 });
+  assert.equal(probes, 3);
+  assert.deepEqual(new Set(seen), new Set(['https://verify.trycloudflare.com']));
+  assert.equal(share.url, `https://verify.trycloudflare.com/s/${share.id}`);
+  // While it was being checked, the dashboard saw a starting share with no link.
+  assert.ok(snapshots.some(s => s && s.status === 'starting' && s.url === null));
+  manager.stopAll();
+  await fs.rm(folder, { recursive: true, force: true });
+});
+
+test('the tunnel is not used before cloudflared registers a connection', async () => {
+  const folder = await fs.mkdtemp(path.join(os.tmpdir(), 'folder-share-'));
+  const { manager, child } = mockTunnelManager(['Your quick Tunnel has been created! https://verify.trycloudflare.com']);
+  const created = manager.create({ folderPath: folder, expiresInHours: 1 });
+  let done = false; created.then(() => { done = true; }, () => { done = true; });
+  await new Promise(resolve => setTimeout(resolve, 50));
+  assert.equal(done, false);
+  child.stderr.emit('data', REGISTERED);
+  const { share } = await created;
+  assert.equal(share.status, 'active');
+  manager.stopAll();
+  await fs.rm(folder, { recursive: true, force: true });
+});
+
+test('the readiness path answers 204 through any host', async () => {
+  const folder = await fs.mkdtemp(path.join(os.tmpdir(), 'folder-share-'));
+  const { app, port } = await startTestShare(folder);
+  const res = await fetch(`http://127.0.0.1:${port}/signal-ready`, { headers: { host: 'x.trycloudflare.com' } });
+  assert.equal(res.status, 204);
+  await app.close();
+  await fs.rm(folder, { recursive: true, force: true });
 });

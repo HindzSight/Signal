@@ -100,6 +100,8 @@ class ShareServer(
 
         // /assets/ is public: the recipient page loads its scripts and styles from
         // there too (they hold no secrets; the API needs the local token).
+        // Answers the readiness probe (tunnelReachable) through the tunnel; says nothing else.
+        if (uri == READY_PATH) return newFixedLengthResponse(Status.NO_CONTENT, "text/plain", "")
         if (uri.startsWith("/assets/")) return asset(uri.removePrefix("/"))
         if (isLocal) {
             if (uri == "/") return asset("index.html")
