@@ -39,6 +39,7 @@ full list with notes is on **[the releases page](https://github.com/HindzSight/S
 
 | Version | Highlights |
 |---|---|
+| [v0.5.2](https://github.com/HindzSight/Signal/releases/tag/v0.5.2) | Links are handed out only once they really open (new tunnels can take about a minute), so recipients no longer hit errors on fresh links. |
 | [v0.5.1](https://github.com/HindzSight/Signal/releases/tag/v0.5.1) | Android: shares open (cloudflared now trusts Android's certificate store), shorter tunnel errors, asks once to skip battery optimisation. |
 | [v0.5.0](https://github.com/HindzSight/Signal/releases/tag/v0.5.0) | Recipient page rebuilt with Liquid Glass (glass checkboxes, cleaner toolbar). Android: in-app folder browser that can share any folder, `Download` included. |
 | [v0.4.0](https://github.com/HindzSight/Signal/releases/tag/v0.4.0) | Liquid Glass dashboard on desktop and Android. |
